@@ -93,6 +93,33 @@ jobs:
             -f docker-compose.dev.yml \
             up --detach --build --remove-orphans
 
+      - name: Verify the code served on port 6768
+        if: github.event.action != 'closed' && inputs.action != 'stop'
+        working-directory: /srv/formula/ThePipeline-dev
+        run: |
+          set -euo pipefail
+
+          commit=$(git rev-parse --short HEAD)
+          echo "Checking $(git branch --show-current) at $commit"
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+
+          for attempt in {1..15}; do
+            if curl --fail --silent --max-time 3 --noproxy '*' \
+              "http://127.0.0.1:6768/static/index.js?deploy=$commit" --output "$response" \
+              && cmp -s src/app/static/index.js "$response"; then
+              echo "Port 6768 is serving the JavaScript from $commit."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "::error::Port 6768 did not serve the JavaScript from $commit."
+          if command -v ss >/dev/null; then
+            ss -ltnp 'sport = :6768' || true
+          fi
+          exit 1
+
       - name: Show deployment status
         if: always()
         working-directory: /srv/formula/ThePipeline-dev
@@ -100,4 +127,4 @@ jobs:
           docker compose \
             -p thepipeline-dev \
             -f docker-compose.dev.yml \
-            ps
+            ps --all
