@@ -41,32 +41,25 @@ def parse_time(time_val) -> tuple[int, int, int, int] | None:
     except (ValueError, TypeError, OverflowError):
         return None
 
+    def time_checker(h: int, m: int, sec: int) -> bool:
+        return 0 <= h <= 23 and 0 <= m <= 59 and 0 <= sec <= 59
+
     def try_decode(num: int) -> tuple[int, int, int, int] | None:
-        if num < 0:
-            return None
         # Could be HHMMSS (up to 6 digits)
         if num <= 235959:
-            s = f"{num:06d}"
-            h, m, sec = int(s[0:2]), int(s[2:4]), int(s[4:6])
-            if 0 <= h <= 23 and 0 <= m <= 59 and 0 <= sec <= 59:
-                return h, m, sec, 0
+            num *= 1000
         # Could be HHMMSSsss (up to 9 digits, with milliseconds)
         if num <= 235959999:
             s = f"{num:09d}"
             h, m, sec, ms = int(s[0:2]), int(s[2:4]), int(s[4:6]), int(s[6:9])
-            if 0 <= h <= 23 and 0 <= m <= 59 and 0 <= sec <= 59:
+            if time_checker(h, m, sec):
                 return h, m, sec, ms * 1000
         return None
 
     # First, try byte-swapped (since cantools decodes GPS big-endian CAN data as little-endian)
-    try:
+    if raw_int <= 0xFFFFFFFF:
         swapped = int.from_bytes(raw_int.to_bytes(4, byteorder="little"), byteorder="big")
-        res_swapped = try_decode(swapped)
-    except (OverflowError, ValueError):
-        res_swapped = None
-
-    if res_swapped is not None:
-        return res_swapped
+        return try_decode(swapped) or try_decode(raw_int)
 
     # Next, try raw un-swapped
     return try_decode(raw_int)
