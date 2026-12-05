@@ -4,6 +4,8 @@ import tempfile
 import json
 import time
 import re
+import sqlite3
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from flask import Flask, jsonify, render_template, request
@@ -447,24 +449,50 @@ def _input_config_from_form(form, schema_file=None) -> InputConfig:
     return InputConfig(**options)
 
 
-@app.route("/files")
-def list_files():
-    TYPE_TO_DIR = {
+def file_directories():
+    return {
         "csv": CSV_DIR,
         "rerun": RERUN_DIR,
         "raw": RAW_DIR,
     }
 
+
+@contextmanager
+def file_notes_db():
+    db = sqlite3.connect(DATA_DIR / "file_notes.sqlite3")
+    try:
+        with db:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS file_notes (
+                    file_type TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    PRIMARY KEY (file_type, filename)
+                )"""
+            )
+            yield db
+    finally:
+        db.close()
+
+
+@app.route("/files")
+def list_files():
     type_ = request.args.get("type", "").casefold()
 
     try:
-        dir = TYPE_TO_DIR[type_]
+        directory = file_directories()[type_]
     except KeyError:
         return "Invalid type!", 400
 
+    with file_notes_db() as db:
+        noted = {
+            name for (name,) in db.execute(
+                "SELECT filename FROM file_notes WHERE file_type = ?", (type_,)
+            )
+        }
     files = []
 
-    for path in dir.iterdir():
+    for path in directory.iterdir():
         if path.is_file():
             files.append(
                 {
@@ -473,6 +501,7 @@ def list_files():
                         "%Y-%m-%d %H:%M:%S"
                     ),
                     "size": path.stat().st_size,
+                    "has_note": path.name in noted,
                 }
             )
     files.sort(key=lambda f: f["timestamp"], reverse=True)
@@ -480,14 +509,67 @@ def list_files():
     return jsonify(files)
 
 
+@app.route("/files/note", methods=["GET", "PUT", "DELETE"])
+def file_note():
+    type_ = request.args.get("type", "").casefold()
+    directory = file_directories().get(type_)
+    if directory is None:
+        return jsonify(error="Invalid file type."), 400
+
+    filename = request.args.get("filename", "")
+    if (
+        filename in {"", ".", ".."}
+        or any(char in filename for char in "/\\\x00")
+        or Path(filename).name != filename
+    ):
+        return jsonify(error="Invalid filename."), 400
+
+    path = directory / filename
+    try:
+        exists = (
+            path.resolve(strict=True).is_relative_to(directory.resolve())
+            and path.is_file()
+            and any(entry.name == filename for entry in directory.iterdir())
+        )
+    except (OSError, ValueError, RuntimeError):
+        exists = False
+    if not exists:
+        return jsonify(error="File not found."), 404
+
+    key = (type_, filename)
+    note = ""
+    if request.method == "PUT":
+        payload = request.get_json(silent=True)
+        note = payload.get("note") if isinstance(payload, dict) else None
+        if not isinstance(note, str) or not note.strip():
+            return jsonify(error="Enter a note with at least one non-whitespace character."), 400
+        try:
+            note.encode("utf-8")
+        except UnicodeEncodeError:
+            return jsonify(error="Note must contain valid Unicode text."), 400
+
+    with file_notes_db() as db:
+        if request.method == "PUT":
+            db.execute(
+                """INSERT INTO file_notes (file_type, filename, note) VALUES (?, ?, ?)
+                   ON CONFLICT (file_type, filename) DO UPDATE SET note = excluded.note""",
+                (*key, note),
+            )
+        elif request.method == "DELETE":
+            db.execute("DELETE FROM file_notes WHERE file_type = ? AND filename = ?", key)
+        else:
+            row = db.execute(
+                "SELECT note FROM file_notes WHERE file_type = ? AND filename = ?", key
+            ).fetchone()
+            note = row[0] if row else ""
+
+    return jsonify(note=note, has_note=bool(note))
+
+
 @app.route("/files/download/<path:filename>")
 def download_file(filename):
     type_ = request.args.get("type", "").casefold()
-    type_to_dir = {
-        "csv": CSV_DIR,
-        "rerun": RERUN_DIR,
-        "raw": RAW_DIR,
-    }
+    type_to_dir = file_directories()
 
     if type_:
         try:

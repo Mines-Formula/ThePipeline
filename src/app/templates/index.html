@@ -180,6 +180,23 @@
         <div id="heatmapTooltip" class="heatmap-tooltip" role="tooltip"></div>
     </main>
 
+    <div id="fileNoteMenu" class="file-note-menu" role="menu" aria-label="File actions" popover="auto">
+        <button id="fileNoteAction" class="btn btn-light w-100 text-start" type="button" role="menuitem"></button>
+    </div>
+    <dialog id="fileNoteDialog" class="file-note-dialog" aria-labelledby="fileNoteTitle" aria-describedby="fileNoteFilename">
+        <form id="fileNoteForm">
+            <h2 id="fileNoteTitle" class="h5">File note</h2>
+            <p id="fileNoteFilename" class="text-break"></p>
+            <label for="fileNoteText" class="form-label">Note</label>
+            <textarea id="fileNoteText" class="form-control" rows="6" autofocus></textarea>
+            <p id="fileNoteError" class="text-danger mt-2 mb-0" role="alert"></p>
+            <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+                <button id="fileNoteRemove" class="btn btn-outline-danger me-auto" type="button" hidden>Remove note</button>
+                <button id="fileNoteCancel" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="fileNoteSave" class="btn btn-primary" type="submit">Save</button>
+            </div>
+        </form>
+    </dialog>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="{{ url_for('static', filename='index.js') }}"></script>
 </body>

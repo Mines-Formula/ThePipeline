@@ -296,3 +296,31 @@ main {
     border-color: #0969da;
     box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.15);
 }
+.file-note-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: .25rem;
+    border: 1px solid #ced4da;
+    border-radius: .375rem;
+    box-shadow: 0 .25rem .75rem #0002;
+}
+
+.file-note-dialog {
+    width: min(28rem, calc(100% - 2rem));
+    padding: 1.25rem;
+    border: 1px solid #ced4da;
+    border-radius: .5rem;
+}
+
+.file-note-dialog::backdrop {
+    background: #0006;
+}
+
+.file-note-indicator {
+    flex: 0 0 .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: #ffc107;
+    border: 1px solid #9b7400;
+}

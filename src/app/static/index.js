@@ -496,6 +496,158 @@ function renderHeatmap() {
 
 }
 
+const noteMenu = document.getElementById("fileNoteMenu");
+const noteAction = document.getElementById("fileNoteAction");
+const noteDialog = document.getElementById("fileNoteDialog");
+const noteText = document.getElementById("fileNoteText");
+const noteError = document.getElementById("fileNoteError");
+const noteRemove = document.getElementById("fileNoteRemove");
+const noteCancel = document.getElementById("fileNoteCancel");
+const noteSave = document.getElementById("fileNoteSave");
+let noteMenuTrigger = null;
+let openNote;
+
+function showNoteMenu(trigger, type, file) {
+  if (noteMenu.matches(":popover-open")) {
+    noteMenu.hidePopover();
+    if (noteMenuTrigger === trigger) return;
+  }
+
+  noteMenuTrigger?.setAttribute("aria-expanded", "false");
+  noteMenuTrigger = trigger;
+  noteAction.textContent = file.has_note ? "View / edit note" : "Add note";
+  noteAction.onclick = () => {
+    noteMenu.hidePopover();
+    trigger.focus({ preventScroll: true });
+    openFileNote(trigger, type, file);
+  };
+  noteMenu.showPopover();
+  positionNoteMenu();
+  if (!noteMenu.matches(":popover-open")) return;
+  trigger.setAttribute("aria-expanded", "true");
+  noteAction.focus({ preventScroll: true });
+}
+
+function positionNoteMenu() {
+  if (!noteMenu.matches(":popover-open")) return;
+  const rect = noteMenuTrigger.getBoundingClientRect();
+  const listRect = noteMenuTrigger.closest("ul")?.getBoundingClientRect();
+  if (!listRect || rect.bottom <= Math.max(0, listRect.top)
+      || rect.top >= Math.min(window.innerHeight, listRect.bottom)) {
+    noteMenu.hidePopover();
+    return;
+  }
+  const left = Math.max(0, Math.min(rect.left, window.innerWidth - noteMenu.offsetWidth));
+  const top = rect.bottom + noteMenu.offsetHeight <= window.innerHeight
+    ? rect.bottom : Math.max(0, rect.top - noteMenu.offsetHeight);
+  noteMenu.style.left = `${left}px`;
+  noteMenu.style.top = `${top}px`;
+}
+
+noteMenu.addEventListener("toggle", () => {
+  noteMenuTrigger?.setAttribute("aria-expanded", String(noteMenu.matches(":popover-open")));
+});
+noteMenu.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" || event.key === "Tab") {
+    noteMenu.hidePopover();
+    noteMenuTrigger?.focus({ preventScroll: true });
+    if (event.key === "Escape") event.preventDefault();
+  }
+});
+window.addEventListener("scroll", positionNoteMenu, true);
+window.addEventListener("resize", positionNoteMenu);
+
+async function requestFileNote(type, filename, method = "GET", note) {
+  const params = new URLSearchParams({ type, filename });
+  const options = { method, cache: "no-store" };
+  if (method === "PUT") {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify({ note });
+  }
+  const response = await fetch(`/files/note?${params}`, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || "The server could not complete the request.");
+  return data;
+}
+
+async function openFileNote(trigger, type, file) {
+  const session = { trigger, type, file, saving: false };
+  openNote = session;
+  document.getElementById("fileNoteFilename").textContent = file.name;
+  noteText.value = "";
+  noteText.readOnly = true;
+  noteSave.disabled = true;
+  noteRemove.hidden = true;
+  noteError.textContent = "";
+  noteDialog.showModal();
+  try {
+    const data = await requestFileNote(type, file.name);
+    if (openNote !== session) return;
+    noteText.value = data.note;
+    noteText.readOnly = false;
+    noteSave.disabled = false;
+    noteRemove.hidden = !data.has_note;
+    updateNoteIndicator(type, file, data.has_note);
+  } catch (error) {
+    if (openNote === session) noteError.textContent = `Could not load note. ${error.message}`;
+  }
+}
+
+function updateNoteIndicator(type, file, hasNote) {
+  file.has_note = hasNote;
+  const current = state[type].files.find((entry) => entry.name === file.name);
+  if (current) current.has_note = hasNote;
+  const list = document.getElementById(`${type}fileList`);
+  const dot = [...list.querySelectorAll(".file-note-indicator")]
+    .find((indicator) => indicator.dataset.filename === file.name);
+  if (dot) dot.hidden = !hasNote;
+}
+
+async function changeFileNote(method) {
+  const session = openNote;
+  if (!session || session.saving || noteText.readOnly) return;
+  if (method === "PUT" && !noteText.value.trim()) {
+    noteError.textContent = "Enter a note with at least one non-whitespace character.";
+    noteText.focus();
+    return;
+  }
+  session.saving = true;
+  noteSave.disabled = noteRemove.disabled = noteCancel.disabled = true;
+  noteText.readOnly = true;
+  noteError.textContent = "";
+  try {
+    const data = await requestFileNote(session.type, session.file.name, method, noteText.value);
+    updateNoteIndicator(session.type, session.file, data.has_note);
+    closeFileNote();
+  } catch (error) {
+    const action = method === "PUT" ? "save" : "remove";
+    noteError.textContent = `Could not ${action} note. ${error.message}`;
+    noteText.focus();
+  } finally {
+    session.saving = false;
+    noteSave.disabled = noteRemove.disabled = noteCancel.disabled = false;
+    noteText.readOnly = false;
+  }
+}
+
+function closeFileNote() {
+  const trigger = openNote?.trigger;
+  openNote = null;
+  noteDialog.close();
+  trigger?.focus({ preventScroll: true });
+}
+
+document.getElementById("fileNoteForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  changeFileNote("PUT");
+});
+noteRemove.addEventListener("click", () => changeFileNote("DELETE"));
+noteCancel.addEventListener("click", closeFileNote);
+noteDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  if (!openNote?.saving) closeFileNote();
+});
+
 function renderFileList(type) {
   const list = document.getElementById(`${type}fileList`);
   const filterBanner = document.getElementById(`${type}FilterBanner`);
@@ -505,6 +657,9 @@ function renderFileList(type) {
   const clearBtn = document.getElementById(`${type}ClearFilterBtn`);
 
   if (!list) return;
+  if (list.contains(noteMenuTrigger) && noteMenu.matches(":popover-open")) {
+    noteMenu.hidePopover();
+  }
 
   const allFiles = state[type].files || [];
   const selectedDate = activityState.selectedDate;
@@ -554,7 +709,23 @@ function renderFileList(type) {
     li.className = "list-group-item d-flex justify-content-between align-items-center";
 
     const leftDiv = document.createElement("div");
-    leftDiv.className = "d-flex flex-column me-2 overflow-hidden";
+    leftDiv.className = "d-flex flex-column flex-grow-1 me-2 overflow-hidden";
+
+    const menuButton = document.createElement("button");
+    menuButton.type = "button";
+    menuButton.className = "btn btn-sm btn-light me-2 flex-shrink-0";
+    menuButton.textContent = "⋯";
+    menuButton.setAttribute("aria-label", `Actions for ${file.name}`);
+    menuButton.setAttribute("aria-haspopup", "menu");
+    menuButton.setAttribute("aria-controls", "fileNoteMenu");
+    menuButton.setAttribute("aria-expanded", "false");
+    menuButton.addEventListener("click", () => showNoteMenu(menuButton, type, file));
+    menuButton.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        showNoteMenu(menuButton, type, file);
+      }
+    });
 
     const nameSpan = document.createElement("span");
     nameSpan.textContent = file.name;
@@ -566,7 +737,16 @@ function renderFileList(type) {
     timeSpan.textContent = `${file.timestamp} • ${formatSize(file.size)}`;
     timeSpan.className = "text-muted";
 
-    leftDiv.appendChild(nameSpan);
+    const nameLine = document.createElement("div");
+    nameLine.className = "d-flex align-items-center";
+    const noteDot = document.createElement("span");
+    noteDot.className = "file-note-indicator";
+    noteDot.dataset.filename = file.name;
+    noteDot.hidden = !file.has_note;
+    noteDot.setAttribute("role", "img");
+    noteDot.setAttribute("aria-label", "Has note");
+    nameLine.append(nameSpan, noteDot);
+    leftDiv.appendChild(nameLine);
     leftDiv.appendChild(timeSpan);
 
     const downloadA = document.createElement("a");
@@ -575,7 +755,7 @@ function renderFileList(type) {
     downloadA.href = `/files/download/${encodeURIComponent(file.name)}?type=${encodeURIComponent(type)}`;
     downloadA.setAttribute("download", "");
 
-    li.appendChild(leftDiv);
+    li.append(menuButton, leftDiv);
     li.appendChild(downloadA);
     list.appendChild(li);
   }
@@ -584,6 +764,7 @@ function renderFileList(type) {
 async function loadFiles(type) {
   const list = document.getElementById(`${type}fileList`);
   list.innerHTML = "";
+  positionNoteMenu();
 
   try {
     const res = await fetch(`/files?type=${type}`);

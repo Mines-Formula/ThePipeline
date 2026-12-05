@@ -19,6 +19,7 @@ build/
 .env
 
 # Application runtime files
+file_notes.sqlite3*
 *.log
 *.line
 *.rrd
